@@ -29,36 +29,58 @@ SAVE_WAIT_S = 15
 # Amazon's own delivery numbers: never uploaded to a marketplace.
 NO_UPLOAD_RE = re.compile(r"^TBA", re.I)
 
-# The carrier text read on the vendor's tracking page -> one carrier name. First match wins.
+# The carrier text read on the vendor's tracking page -> one carrier name, matched as whole words. First match wins.
+# Kept the same as the web app's (saas-store-sync listings/tracking_couriers.py).
 CARRIER_ALIASES = (
-    ("Australia Post", ("australia post", "auspost", "aus post", "australiapost")),
+    ("Australia Post", ("australia post", "auspost", "aus post", "australiapost", "australia parcel post")),
     ("StarTrack", ("startrack", "star track")),
-    ("CouriersPlease", ("couriers please", "couriersplease")),
-    ("Aramex", ("aramex", "fastway")),
+    ("CouriersPlease", ("couriers please", "couriersplease", "courier please")),
+    ("Fastway", ("fastway",)),
+    ("Aramex", ("aramex",)),
     ("DHL", ("dhl",)),
-    ("Team Global Express", ("team global express", "tge", "toll")),
+    ("Team Global Express", ("team global express", "team gobal express", "tge", "toll")),
     ("TNT", ("tnt",)),
     ("FedEx", ("fedex", "fed ex")),
     ("Sendle", ("sendle",)),
-    ("Allied Express", ("allied",)),
-    ("Hunter Express", ("hunter express",)),
-    ("Direct Freight Express", ("direct freight",)),
+    ("Allied Express", ("allied express", "allied")),
+    ("Hunter Express", ("hunter express", "hunterexpress")),
+    ("Direct Freight Express", ("direct freight", "directfreight")),
+    ("Parcel Freight Logistics", ("parcel freight logistics", "parcel freight", "pf logistics", "pflogistics")),
+    ("Yun Express", ("yun express", "yunexpress")),
+    ("UPS", ("ups",)),
+    ("ECMS Express", ("ecms express", "ecms")),
+    ("Dragonfly", ("dragonfly",)),
+    ("DPD", ("dpd",)),
+    ("CODExpress", ("codexpress", "cod express")),
+    ("4PX", ("4px",)),
     ("Amazon", ("amazon",)),
 )
+_ALIAS_RES = tuple((name, tuple(re.compile(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])") for w in words))
+                   for name, words in CARRIER_ALIASES)
 
-# Carrier name -> what to pick in the marketplace's Courier / Carrier list (matched with the option's text or
-# value, ignoring case). tracking.json "couriers" adds to / replaces these:
+# The courier mapping file: carrier name -> what to pick in the marketplace's Courier / Carrier list (matched with
+# the option's text or value, ignoring case). Jobs from the web app carry the courier themselves; this is for
+# older jobs and runs from the command line. tracking.json "couriers" adds to / replaces these:
 #     "couriers": {"kogan": {"Australia Post": "AUP"}, "bigw": {"Australia Post": "Australia Post"}}
+# A Big W courier "Other: <name>" picks Other and types <name> in the Others box.
 DEFAULT_COURIERS = {
-    "bigw": {"Australia Post": "Australia Post", "StarTrack": "StarTrack", "CouriersPlease": "Couriers Please",
-             "Aramex": "Aramex", "DHL": "DHL", "Team Global Express": "Team Global Express", "TNT": "TNT",
-             "FedEx": "FedEx", "Sendle": "Sendle", "Allied Express": "Allied Express",
-             "Hunter Express": "Hunter Express", "Direct Freight Express": "Direct Freight Express"},
-    "kogan": {"Australia Post": "AUP", "StarTrack": "StarTrack", "CouriersPlease": "Couriers Please",
-              "Aramex": "Aramex", "DHL": "DHL", "Team Global Express": "Team Global Express", "TNT": "TNT",
-              "FedEx": "FedEx", "Sendle": "Sendle", "Allied Express": "Allied Express",
-              "Hunter Express": "Hunter Express", "Direct Freight Express": "Direct Freight Express"},
+    "bigw": {"Yun Express": "YunExpress", "UPS": "UPS", "Team Global Express": "Team Global Express",
+             "Parcel Freight Logistics": "Other: Parcel Freight Logistics", "Hunter Express": "Hunter Express",
+             "FedEx": "FedEx", "Fastway": "Aramex", "ECMS Express": "Other: ECMS Express",
+             "Dragonfly": "Dragonfly Australia", "DPD": "Other: DPD",
+             "Direct Freight Express": "Direct Freight Express", "CouriersPlease": "Couriers Please",
+             "CODExpress": "Other: CODExpress", "Australia Post": "Australia Post", "Aramex": "Aramex",
+             "Allied Express": "Allied Express", "4PX": "4PX"},
+    "kogan": {"Yun Express": "Yun Express", "UPS": "UPS", "Team Global Express": "Team Global Express",
+              "Parcel Freight Logistics": "Parcel Freight Logistics", "Hunter Express": "Hunter Express",
+              "FedEx": "FedEX", "Fastway": "Fastway", "Dragonfly": "Dragonfly",
+              "Direct Freight Express": "Direct Freight Express", "CouriersPlease": "Couriers Please",
+              "CODExpress": "CODExpress", "Australia Post": "Australia Post", "Aramex": "Aramex",
+              "Allied Express": "Allied Express", "4PX": "4PX"},
 }
+# Carriers the marketplace has no courier for ("Not Found" in the mapping file).
+NOT_ON = {"kogan": {"ECMS Express", "DPD"}, "bigw": set()}
+OTHER_RE = re.compile(r"^\s*others?\s*[:|]\s*(.+?)\s*$", re.I)
 MARKETPLACE_LABEL = {"bigw": "Big W", "kogan": "Kogan"}
 
 
@@ -83,10 +105,17 @@ def carrier_name(raw):
     t = norm(raw)
     if not t:
         return ""
-    for name, words in CARRIER_ALIASES:
-        if any(w in t for w in words):
+    for name, patterns in _ALIAS_RES:
+        if any(p.search(t) for p in patterns):
             return name
     return ""
+
+
+def split_other(courier):
+    """("Other", name) for a courier "Other: <name>" (pick Other, type the name in the Others box);
+    (courier, "") otherwise."""
+    m = OTHER_RE.match(str(courier or ""))
+    return ("Other", " ".join(m.group(1).split())) if m else (str(courier or "").strip(), "")
 
 
 # Australia Post article numbers are 23 letters / digits (36QT4180587301000931505, 3697B306387401002010905).
@@ -341,7 +370,11 @@ class BigW(Portal):
             raise UploadError("Big W: the Tracking Number box was not found in the form")
         box.click()
         box.fill(tracking)
-        picked = select_courier(self.page, dlg, courier)
+        option, other_text = split_other(courier)
+        picked = select_courier(self.page, dlg, option)
+        if other_text:
+            self.fill_others(dlg, box, other_text)
+            picked = f"{picked} ({other_text})"
         log.info("      Big W form: tracking %s, courier %s", tracking, picked)
         self.h.pause(self.page)
         if self.dry_run:
@@ -364,6 +397,41 @@ class BigW(Portal):
                               " ".join(dlg.inner_text().split())[:200] + ")")
         self.h.settle(self.page, 1500)
         return self.verify(order_id, tracking, picked)
+
+    def fill_others(self, dlg, tracking_box, text):
+        """Type the courier's name in the Others box that shows once Other is picked."""
+        end = time.monotonic() + 5
+        while True:
+            other = first_visible(
+                dlg.get_by_placeholder(re.compile(r"other", re.I)),
+                dlg.get_by_label(re.compile(r"other", re.I)),
+                dlg.locator("input[name*=other i], input[id*=other i], input[aria-label*=other i]"),
+                dlg.locator("xpath=.//label[starts-with(normalize-space(text()), 'Other')]"
+                            "/following::input[not(@type='hidden')][1]"))
+            if other is None:   # no label on it: the empty text box that is not the Tracking Number box
+                boxes = dlg.locator("input[type=text]:visible, input:not([type]):visible")
+                for i in range(min(boxes.count(), 10)):
+                    el = boxes.nth(i)
+                    try:
+                        if el.input_value() == "" and not el.evaluate("(a, b) => a === b",
+                                                                      tracking_box.element_handle()):
+                            other = el
+                            break
+                    except Exception:
+                        pass
+            if other is not None:
+                try:
+                    if other.evaluate("(a, b) => a === b", tracking_box.element_handle()):
+                        other = None
+                except Exception:
+                    pass
+            if other is not None or time.monotonic() >= end:
+                break
+            self.page.wait_for_timeout(400)
+        if other is None:
+            raise UploadError(f"Big W: the Others box did not show after picking Other (for {text})")
+        other.click()
+        other.fill(text)
 
     def verify(self, order_id, tracking, picked):
         row = self.search(order_id)

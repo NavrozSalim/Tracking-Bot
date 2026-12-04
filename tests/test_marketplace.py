@@ -7,7 +7,7 @@ import openpyxl
 import pytest
 
 from tracker.marketplace import (BIGW_ORDERS, KOGAN_MANAGE, MarketplaceSignIn, bigw_shipping, carrier_name,
-                                 choose_uploads, courier_for, pick_option)
+                                 choose_uploads, courier_for, pick_option, split_other)
 from tracker.results import ResultFile
 
 
@@ -17,16 +17,49 @@ def test_carrier_names_and_couriers():
     assert carrier_name("Shipped with Australia Post") == "Australia Post"
     assert carrier_name("AusPost") == "Australia Post"
     assert carrier_name("Delivery By Amazon") == "Amazon"
-    assert courier_for("kogan", "Australia Post") == "AUP"
+    assert courier_for("kogan", "Australia Post") == "Australia Post"
     assert courier_for("bigw", "Shipped with Australia Post") == "Australia Post"
     assert courier_for("bigw", "Amazon") == ""  # never mapped: TBA numbers are not uploaded
     # "Amazon" on the tracking page, but an Australia Post number: picked by the number's format
-    assert courier_for("kogan", "Amazon", number="3697B306387401002010905") == "AUP"
+    assert courier_for("kogan", "Amazon", number="3697B306387401002010905") == "Australia Post"
     assert courier_for("kogan", "Amazon", number="TBAU317439766") == ""
     assert courier_for("kogan", "", number="ABC123") == ""
     over = {"kogan": {"Australia Post": "Australia Post eParcel"}, "bigw": {"Shipped with Mystery Co": "Other"}}
     assert courier_for("kogan", "Australia Post", over) == "Australia Post eParcel"
     assert courier_for("bigw", "Shipped with Mystery Co", over) == "Other"
+
+
+# The courier mapping file: tracking name -> (Big W, Kogan); "" = no Kogan courier ("Not Found").
+MAPPING_FILE = [
+    ("Yun Express", "YunExpress", "Yun Express"), ("UPS", "UPS", "UPS"),
+    ("Toll", "Team Global Express", "Team Global Express"), ("TGE", "Team Global Express", "Team Global Express"),
+    ("Team Gobal Express", "Team Global Express", "Team Global Express"),
+    ("PF Logistics", "Other: Parcel Freight Logistics", "Parcel Freight Logistics"),
+    ("Parcel Freight Logistics", "Other: Parcel Freight Logistics", "Parcel Freight Logistics"),
+    ("HunterExpress", "Hunter Express", "Hunter Express"), ("Hunter Express", "Hunter Express", "Hunter Express"),
+    ("FedEx", "FedEx", "FedEX"), ("Fastway", "Aramex", "Fastway"), ("ECMS Express", "Other: ECMS Express", ""),
+    ("DRAGONFLY", "Dragonfly Australia", "Dragonfly"), ("DPD", "Other: DPD", ""),
+    ("DirectFreight", "Direct Freight Express", "Direct Freight Express"),
+    ("Direct Freight Express", "Direct Freight Express", "Direct Freight Express"),
+    ("Direct Freight", "Direct Freight Express", "Direct Freight Express"),
+    ("Couriers Please", "Couriers Please", "Couriers Please"), ("CODExpress", "Other: CODExpress", "CODExpress"),
+    ("AustraliaPost", "Australia Post", "Australia Post"), ("Australia Post", "Australia Post", "Australia Post"),
+    ("Australia Parcel Post", "Australia Post", "Australia Post"), ("Aramex Australia", "Aramex", "Aramex"),
+    ("Aramex", "Aramex", "Aramex"), ("Allied Express", "Allied Express", "Allied Express"), ("4PX", "4PX", "4PX"),
+]
+
+
+@pytest.mark.parametrize("name,bigw,kogan", MAPPING_FILE)
+def test_courier_mapping_file(name, bigw, kogan):
+    assert courier_for("bigw", f"Shipped with {name}") == bigw
+    assert courier_for("kogan", name) == kogan
+
+
+def test_whole_words_and_other():
+    assert carrier_name("Pickups and groups") == ""
+    assert split_other("Other: Parcel Freight Logistics") == ("Other", "Parcel Freight Logistics")
+    assert split_other("others | DPD") == ("Other", "DPD")
+    assert split_other("Aramex") == ("Aramex", "")
 
 
 def test_pick_option_by_text_or_value():
@@ -76,7 +109,8 @@ BIGW_PAGE = """<html><body><h1>Orders</h1>
 <div role="dialog" id="dlg" style="display:none"><h3>Add/Edit Tracking</h3>
 <label>Tracking Number *</label><input id="tn" placeholder="Enter tracking number">
 <label>Courier *</label><select id="cr"><option value="">-- Select --</option><option value="1">Australia Post</option>
-<option value="2">FedEx</option><option value="3">StarTrack</option></select>
+<option value="2">FedEx</option><option value="3">StarTrack</option><option value="9">Other</option></select>
+<div id="ob" style="display:none"><label>Others *</label><input id="oth"></div>
 <button id="cancel">Cancel</button><button id="save">Save</button></div>
 <script>
 const orders = JSON.parse(localStorage.getItem('bigw') || 'null') ||
@@ -91,16 +125,18 @@ function render(f) {
       <td>Shannan Braid</td><td>` + (t ? `DISPATCHED<br>Date: 22/11/2026<br>Courier: ${t.c}<br>No: ${t.n}`
       : `PENDING DISPATCH<br><button class="add">Add Tracking</button>`) + `</td><td>View/Add Notes</td>`;
     const b = tr.querySelector('.add');
-    if (b) b.onclick = () => { cur = id; tn.value = ''; cr.value = ''; dlg.style.display = 'block'; };
+    if (b) b.onclick = () => { cur = id; tn.value = ''; cr.value = ''; oth.value = ''; ob.style.display = 'none';
+                               dlg.style.display = 'block'; };
     rows.appendChild(tr);
   }
 }
 q.addEventListener('keydown', e => { if (e.key === 'Enter') setTimeout(() => render(q.value.trim()), 300); });
 go.onclick = () => render(q.value.trim());
 cancel.onclick = () => { dlg.style.display = 'none'; };
+cr.onchange = () => { setTimeout(() => { ob.style.display = cr.value === '9' ? 'block' : 'none'; }, 200); };
 save.onclick = () => {
-  if (!tn.value || !cr.value) return;
-  orders[cur] = {c: cr.selectedOptions[0].text, n: tn.value};
+  if (!tn.value || !cr.value || (cr.value === '9' && !oth.value)) return;
+  orders[cur] = {c: cr.value === '9' ? oth.value : cr.selectedOptions[0].text, n: tn.value};
   localStorage.setItem('bigw', JSON.stringify(orders));
   setTimeout(() => { dlg.style.display = 'none'; render(q.value.trim()); }, 300);
 };
@@ -253,6 +289,21 @@ def test_bigw_uploads_checks_and_leaves_the_rest(tmp_path, portal_session):
     # the next run finds it already there
     stop, got = upload_run(tmp_path, "bigw", orders[:1], [row("u1", "33TXA5012345")], portal_session)
     assert got[0]["upload_status"] == "already"
+
+
+def test_bigw_other_courier_types_the_others_box(tmp_path, portal_session):
+    orders = [{"order_ref": "u1", "invoice": "1033075200"}]
+    stop, got = upload_run(tmp_path, "bigw", orders, [row("u1", "DPD0012345", "Shipped with DPD")], portal_session)
+    assert stop == ""
+    assert got[0]["upload_status"] == "verified", got[0]["upload_note"]
+    assert "courier DPD" in got[0]["upload_note"]
+
+
+def test_kogan_has_no_courier_for_dpd(tmp_path, portal_session):
+    orders = [{"order_ref": "u1", "invoice": "2QK9BJGC"}]
+    stop, got = upload_run(tmp_path, "kogan", orders, [row("u1", "DPD0012345", "DPD")], portal_session)
+    assert got[0]["upload_status"] == "skipped"
+    assert "Kogan has no courier for DPD" in got[0]["upload_note"]
 
 
 def test_kogan_dispatches_and_checks(tmp_path, portal_session):

@@ -22,8 +22,8 @@ import json
 from tracker.amazon import AmazonTracker, Package, SignInNeeded
 from tracker.costway import CostwayTracker
 from tracker.browser import Account, AccountError, BrowserSession, BrowserStartError, load_account
-from tracker.marketplace import (MARKETPLACE_LABEL, PORTALS, MarketplaceSignIn, UploadError, choose_uploads,
-                                 courier_for)
+from tracker.marketplace import (MARKETPLACE_LABEL, NOT_ON, PORTALS, MarketplaceSignIn, UploadError, carrier_name,
+                                 choose_uploads, courier_for)
 from tracker.results import OrdersFileError, ResultFile, read_orders, split_numbers
 
 log = logging.getLogger("trackingbot")
@@ -103,6 +103,9 @@ def plan_uploads(marketplace, cfg, orders, results):
                 marketplace, row.get("carrier", ""), cfg.get("couriers"), row.get("tracking_number"))
             if not mp_order:
                 row["upload_status"], row["upload_note"] = "failed", f"no {label} order ID for this order"
+            elif not courier and carrier_name(row.get("carrier", "")) in NOT_ON.get(marketplace, ()):
+                row["upload_status"], row["upload_note"] = "skipped", (
+                    f"{label} has no courier for {carrier_name(row.get('carrier', ''))}: upload it by hand")
             elif not courier:
                 row["upload_status"], row["upload_note"] = "failed", (
                     f"no {label} courier for carrier '{row.get('carrier') or '?'}': add it to \"couriers\" in "
