@@ -21,6 +21,7 @@ import json
 
 from tracker.amazon import AmazonTracker, Package, SignInNeeded
 from tracker.costway import CostwayTracker
+from tracker.ebay import EbayTracker
 from tracker.browser import Account, AccountError, BrowserSession, BrowserStartError, load_account
 from tracker.marketplace import (MARKETPLACE_LABEL, NOT_ON, PORTALS, MarketplaceSignIn, UploadError, carrier_name,
                                  choose_uploads, courier_for)
@@ -28,8 +29,9 @@ from tracker.results import OrdersFileError, ResultFile, read_orders, split_numb
 
 log = logging.getLogger("trackingbot")
 # Purchase-account vendors the Tracking Bot can read, and their site.
-VENDOR_BASE = {"amazon_au": "https://www.amazon.com.au", "costway_au": "https://au.costway.com"}
-TRACKERS = {"amazon_au": AmazonTracker, "costway_au": CostwayTracker}
+VENDOR_BASE = {"amazon_au": "https://www.amazon.com.au", "costway_au": "https://au.costway.com",
+               "ebay_au": "https://www.ebay.com.au"}
+TRACKERS = {"amazon_au": AmazonTracker, "costway_au": CostwayTracker, "ebay_au": EbayTracker}
 # The marketplace's Chrome profile when tracking.json "profiles" sets no debug_port for it (not the Amazon one).
 MARKETPLACE_PORT = 9233
 

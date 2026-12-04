@@ -13,6 +13,24 @@ For each purchased order (Amazon AU for now) the bot:
 
 Nothing is bought or changed on Amazon: the bot only opens order and tracking pages.
 
+**eBay AU orders** are read too, the way a person does it, in the eBay purchase account's profile:
+
+1. the eBay home page `https://www.ebay.com.au/`, then **My eBay**, then **Purchases**;
+2. search the order number (the eBay order number the Order bot saved from the success page, e.g.
+   `20-15492-00467`);
+3. the order's **Track package** button; no such button (the order shows "Awaiting postage"): "not shipped",
+   checked again next time;
+4. the page it opens shows **Package history** with the carrier and the number (`Australia Post:
+   UA8504075901000934502`); an order with several packages has a Track package button for each.
+
+If a click on My eBay or Purchases finds nothing, the Purchases page is opened by its address. eBay's sign-in page
+or a security check stops the run and the window says so. Sign in once (the name is the eBay purchase account's name
+on the store's Auto Purchasing step; this is this PC's own profile, not the Order bot's Profile 2):
+
+```powershell
+.\open_profile.bat "eBay AU" ebay
+```
+
 **Costway AU orders** are read too: the bot opens `https://au.costway.com/shipments?orderNumber=<Costway order>` in the
 Costway purchase account's profile and reads each "Shipment #" tab: the carrier (e.g. "AustraliaPost") and the tracking
 number. No shipment yet: "not shipped", checked again next time. Sign in once (the name is the Costway purchase
