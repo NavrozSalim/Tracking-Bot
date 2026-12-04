@@ -88,8 +88,22 @@ class MarketplaceSignIn(Exception):
     """The marketplace shows its sign-in page: the store's Chrome profile is signed out."""
 
 
+SIGN_IN_WAIT_S = 120
+SIGN_IN_POLL_S = 3
+
+
 class UploadError(Exception):
     pass
+
+
+def _beep():
+    try:
+        import sys
+        if sys.platform.startswith("win"):
+            import winsound
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+    except Exception:
+        pass
 
 
 def norm(text):
@@ -249,12 +263,33 @@ class Portal:
     def label(self):
         return MARKETPLACE_LABEL.get(self.key, self.key)
 
-    def guard(self):
+    def signed_out(self):
         url = (self.page.url or "").lower()
-        if re.search(r"/(login|signin|sign-in|auth|oauth|sso)\b", url) or visible(
-                self.page.locator("input[type=password]")):
-            raise MarketplaceSignIn(f"{self.label} asks to sign in: run open_profile.bat with the store's name "
-                                    f"and {self.key}, sign in to the seller portal, then run Get tracking again")
+        return bool(re.search(r"/(login|signin|sign-in|auth|oauth|sso)\b", url) or visible(
+            self.page.locator("input[type=password]")))
+
+    def guard(self):
+        """On a sign-in page, bring Chrome forward and wait (2 minutes) for the person at the PC to sign in."""
+        if not self.signed_out():
+            return
+        minutes = SIGN_IN_WAIT_S / 60
+        log.warning("%s asks to sign in. Sign in in the Chrome window. Waiting up to %.0f minutes.",
+                    self.label, minutes)
+        try:
+            self.page.bring_to_front()
+        except Exception:
+            pass
+        _beep()
+        end = time.monotonic() + SIGN_IN_WAIT_S
+        while time.monotonic() < end:
+            self.page.wait_for_timeout(int(SIGN_IN_POLL_S * 1000))
+            if not self.signed_out():
+                log.info("%s signed in. Carrying on.", self.label)
+                return
+        raise MarketplaceSignIn(
+            f"{self.label} asks to sign in: nobody signed in within {minutes:.0f} minutes. "
+            f"Run open_profile.bat with the store's name and {self.key}, sign in to the seller portal, "
+            "then run Get tracking again")
 
     def open(self):
         self.h.goto(self.page, self.url)

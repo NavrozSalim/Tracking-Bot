@@ -225,6 +225,7 @@ def portal_session(browser, monkeypatch):
     monkeypatch.setattr(base, "PAUSE_MIN_MS", 1)
     monkeypatch.setattr(base, "PAUSE_MAX_MS", 2)
     monkeypatch.setattr(marketplace, "SEARCH_WAIT_S", 3)
+    monkeypatch.setattr(marketplace, "SIGN_IN_WAIT_S", 0)
     pages = {BIGW_ORDERS: BIGW_PAGE, KOGAN_MANAGE: KOGAN_PAGE}
     ctx = browser.new_context()  # one context for the test, so what was saved is there on the next run
 
@@ -331,6 +332,42 @@ def test_unknown_courier_and_upload_off(tmp_path, portal_session):
     stop, got = upload_run(tmp_path, "kogan", orders, [row("u1", "36QT1")], portal_session,
                            {"upload_tracking": False})
     assert got[0]["upload_status"] == "" or got[0]["upload_status"] is None
+
+
+def test_sign_in_wait_carries_on_once_the_password_box_is_gone(monkeypatch):
+    """The login page is left up for the person at the PC; the upload continues once they sign in."""
+    monkeypatch.setattr(marketplace, "SIGN_IN_WAIT_S", 30)
+    monkeypatch.setattr(marketplace, "SIGN_IN_POLL_S", 0)
+
+    class Page:
+        url = "https://portal.woolworthsmarketplus.com.au/orders"
+        waits = 0
+
+        def locator(self, sel):
+            page = self
+
+            class Loc:
+                def count(_):
+                    return 1 if page.waits < 2 else 0
+
+                @property
+                def first(_):
+                    return Loc()
+
+                def is_visible(_):
+                    return page.waits < 2
+
+            return Loc()
+
+        def bring_to_front(self):
+            pass
+
+        def wait_for_timeout(self, ms):
+            self.waits += 1
+
+    portal = marketplace.BigW(Page(), helpers=None)
+    portal.guard()
+    assert portal.page.waits >= 1
 
 
 def test_signed_out_portal_stops_the_uploads(tmp_path, portal_session):
